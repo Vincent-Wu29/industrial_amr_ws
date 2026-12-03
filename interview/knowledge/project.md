@@ -91,3 +91,81 @@ Nav2 返回到达 A01 成功后，任务状态从 `ToPickup` 进入 `DockPickup`
 - 把停止请求或作用中止与已获得停车证据混为一谈。
 
 [完整原始面试记录](../sessions/2026-12-01.md#q005)
+
+## Q018 取消受理与业务终态
+
+`task_cli cancel` 显示取消请求已被接受后，上游能直接把运输任务标记为 `CANCELED` 吗？请结合当前项目说明。
+
+### 面试参考回答
+
+不能。取消回调受理请求时，Core 已经把业务状态置为 `STOPPING`，同时排队关闭运动许可。如果当时有活动导航，还会安排定向取消。ROS 适配层之后由 `drain()` 处理这些 Effect。
+
+任务要等 Nav2 目标终结、确认没有未清理的导航或开闸请求，再确认运动门控已关闭，而且新鲜里程计证明车持续静止，才会进入 `CANCELED`。默认清理时限是 5 秒单调墙钟，超时会返回 `FAILED` 并锁定故障。上游应该等业务 Action 的最终结果，或用任务 ID 查询。
+
+### 核心知识点
+
+受理请求是开始取消流程，`STOPPING` 是清理过程，`CANCELED` 是清理成功后的业务终态。项目把内部状态决策放在 `MissionCore`，外部 ROS 请求交给 `MissionNode::drain()`。停车证据与下游 Action 终结各自有独立检查。
+
+### 项目中的应用
+
+`cancel()` 同步调用 `stop()`，后者写入 `Stopping` 并生成 Effect。`MissionNode::drain()` 执行异步撤权与定向取消，并按终态返回业务 Action 结果。T07 用例分别推进导航结果和车辆停车，验证两项条件都要到齐。[任务核心](../../src/amr_mission/src/mission_core.cpp) · [ROS 适配层](../../src/amr_mission/src/mission_node.cpp) · [领域测试](../../src/amr_mission/test/core_tests.cpp)
+
+### 常见错误
+
+- 把取消请求获接受当成业务任务已取消。
+- 认为 `drain()` 才修改 Core 的任务状态。
+- 只等待取消响应，遗漏下游终态与停车证据。
+
+[完整原始面试记录](../sessions/2026-12-03.md#q018)
+
+## Q019 迟到的 Nav2 接受响应
+
+如果运输任务已经进入 `STOPPING`，之前发给 Nav2 的 goal 这时才返回“已接受”，当前项目会怎样处理这个迟到的响应？请结合代码说明。
+
+### 面试参考回答
+
+这条响应说明 Nav2 已经接收了之前发出的目标。即使业务任务已经进入 `STOPPING`，项目也会处理这条响应。ROS 适配层先保存 goal handle，再调用 `MissionCore::nav_response()`。如果响应与当前导航代次相符，Core 会清掉 `pending_` 并把 `nav_active_` 设为 true。发现任务已在 `STOPPING`，就生成 `CancelNav`。
+
+随后 `drain()` 使用这个 handle 调用 `async_cancel_goal()`，只取消该目标。业务任务继续留在清理阶段，等下游最终结果和停车条件满足后再结束。
+
+### 核心知识点
+
+关键是区分“还没收到接受响应”和“服务器没有收到目标”。发出目标但没收到响应时，Nav2 是否会执行还不确定。晚到的成功接受把这份不确定性变成了一个已知目标。保留 handle 才能对它定向取消，关闭速度转发许可只负责运动门控。
+
+### 项目中的应用
+
+`MissionNode::send_nav()` 的 `goal_response_callback` 保存 handle 并通知 Core。`MissionCore::nav_response()` 在 `Stopping` 下产生迟到清理的 `CancelNav` Effect，`drain()` 消费它。已有 ROS 2 集成测试人为延迟接受通知并检查取消结果和门控状态。[响应回调](../../src/amr_mission/src/mission_node.cpp) · [状态机](../../src/amr_mission/src/mission_core.cpp) · [集成测试](../../src/amr_mission/test/test_ros_integration.py)
+
+### 常见错误
+
+- 进入 `STOPPING` 后直接忽略迟到接受响应。
+- 认为发送超时代表服务端没有接收目标。
+- 将定向取消的请求获接受当作下游目标已终结。
+
+[完整原始面试记录](../sessions/2026-12-03.md#q019)
+
+## Q020 会话内运输请求去重
+
+在同一个 Mission 进程会话中，调度端因为没收到响应，重发了一条已经被系统接受过、内容完全相同的运输请求。项目会再执行一次吗？请结合 `task_id` 说明。
+
+### 面试参考回答
+
+同一个 Mission 会话内不会再执行一次。`MissionCore::admit()` 在首次接受时把任务写到以 `task_id` 为键的 `history_`。收到重发的请求后，先用同一个 ID 查这个表，再比较取货站和卸货站。两者都相同就按 `DUPLICATE_TASK` 拒绝；同一 ID 对应了不同站点就按 `TASK_ID_CONFLICT` 拒绝。
+
+原任务执行中或已经结束，重复请求都会被识别。上游如果不知道原任务状态，可以用这个 ID 查询 `/mission/get_transport`。
+
+### 核心知识点
+
+去重检查发生在任务准入时，已接受的 ID 当场写入会话内历史表。下游动作是否已开始不影响这条判断。重复提交的处理结果、原任务业务状态是两份信息，分别是新请求的拒绝和旧任务的查询结果。
+
+### 项目中的应用
+
+`MissionCore::admit()` 先查 `history_`，按相同 ID 的站点判定重复或冲突。`find()` 返回活动或历史快照。T05 验证任务执行中及终态后都能识别重复。[任务核心](../../src/amr_mission/src/mission_core.cpp) · [历史表定义](../../src/amr_mission/include/amr_mission/mission_core.hpp) · [去重测试](../../src/amr_mission/test/core_tests.cpp)
+
+### 常见错误
+
+- 把 `history_` 当成待执行任务队列。
+- 用 ROS 2 goal UUID 代替业务 `task_id` 判断重发。
+- 只判断执行中重复，遗漏已终态任务仍保留 ID。
+
+[完整原始面试记录](../sessions/2026-12-03.md#q020)
