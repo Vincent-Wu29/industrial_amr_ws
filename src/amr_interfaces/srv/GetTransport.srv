@@ -1,4 +1,8 @@
+# 按业务任务 ID 查询当前会话中的活动任务或历史终态。
 string task_id
+
 ---
+
 bool found
+# 仅在 found 为真时使用快照。
 amr_interfaces/TaskSnapshot snapshot

@@ -1,10 +1,26 @@
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
+    <!-- 导航失败时进入恢复分支，恢复成功后最多重试两次。 -->
     <RecoveryNode number_of_retries="2" name="NavigateRecovery">
+      <!-- 规划器按 1 Hz 尝试更新共享路径，控制器在跟踪时可以接收更新。 -->
       <PipelineSequence name="NavigateWithReplanning">
-        <RateController hz="1.0"><ComputePathToPose goal="{goal}" path="{path}" planner_id="GridBased" error_code_id="{compute_path_error_code}"/></RateController>
-        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="general_goal_checker" error_code_id="{follow_path_error_code}"/>
+        <RateController hz="1.0">
+          <ComputePathToPose
+            goal="{goal}"
+            path="{path}"
+            planner_id="GridBased"
+            error_code_id="{compute_path_error_code}"
+          />
+        </RateController>
+        <FollowPath
+          path="{path}"
+          controller_id="FollowPath"
+          goal_checker_id="general_goal_checker"
+          error_code_id="{follow_path_error_code}"
+        />
       </PipelineSequence>
+
+      <!-- 恢复时依次清理局部和全局代价地图，再等待障碍状态更新。 -->
       <Sequence>
         <ClearEntireCostmap name="ClearLocal" service_name="local_costmap/clear_entirely_local_costmap"/>
         <ClearEntireCostmap name="ClearGlobal" service_name="global_costmap/clear_entirely_global_costmap"/>

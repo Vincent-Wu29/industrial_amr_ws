@@ -1,7 +1,11 @@
+# 目标使用会话内唯一的业务任务 ID，取货与卸货站点必须不同。
 string task_id
 string source_station
 string target_station
+
 ---
+
+# 结果包含最终状态、错误原因和任务结束时的货物状态。
 string run_id
 string task_id
 uint8 final_state
@@ -9,13 +13,18 @@ uint16 error_code
 string message
 uint8 load_state
 bool requires_operator
+# 仿真耗时衡量场景内执行时间，单调墙钟耗时包含真实等待。
 float64 elapsed_sim_s
 float64 elapsed_wall_s
+
 ---
+
+# 反馈用于跟踪运输阶段，交互 ID 只在装卸窗口有效。
 string run_id
 uint8 state
 string current_station
 string interaction_id
 uint8 load_state
 float64 elapsed_sim_s
+# 还没有当前航段的导航反馈时，剩余距离可为 NaN。
 float32 distance_remaining_m

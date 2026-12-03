@@ -1,8 +1,12 @@
+# 查询已通过启动校验的站点及其地图标识。
 string station_id
+
 ---
+
 bool found
 string type
 geometry_msgs/PoseStamped pose
+# 当前 nav_only 站点只提供到站位姿，因此该标志为假。
 bool has_approach
 geometry_msgs/PoseStamped approach_pose
 string map_id

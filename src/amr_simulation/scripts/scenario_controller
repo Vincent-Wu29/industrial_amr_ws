@@ -12,60 +12,122 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from geometry_msgs.msg import PoseStamped, Twist
 
+
+# 在 Gazebo 中布置真实碰撞夹具，用于穿越、暂时阻塞和永久阻塞测试。
 def main():
-    p=argparse.ArgumentParser()
-    p.add_argument('--scenario',choices=['crossing','temporary','permanent'],required=True)
-    p.add_argument('--seed',type=int,default=42)
-    p.add_argument('--output',default='artifacts/obstacles.jsonl')
-    p.add_argument('--trigger-x',type=float,default=11.)
-    p.add_argument('--trigger-y',type=float,default=10.5)
-    p.add_argument('--trigger-radius',type=float,default=1.8)
-    args=p.parse_args(rclpy.utilities.remove_ros_args()[1:]); rclpy.init()
-    n=Node('scenario_controller',parameter_overrides=[Parameter('use_sim_time',value=True)])
-    current=[None]; n.create_subscription(PoseStamped,'/ground_truth/pose',lambda m:current.__setitem__(0,m),10)
-    pub=n.create_publisher(PoseStamped,'/scenario/box_pose',10)
-    velocity_pub=n.create_publisher(Twist,'/scenario/cmd_vel',1)
-    output=Path(args.output); output.parent.mkdir(parents=True,exist_ok=True)
-    log=output.open('a',encoding='utf-8',buffering=1)
-    def record(name,x,y):
-        m=PoseStamped(); m.header.stamp=n.get_clock().now().to_msg(); m.header.frame_id=name
-        m.pose.position.x=float(x); m.pose.position.y=float(y); m.pose.position.z=.5; m.pose.orientation.w=1.
+    p = argparse.ArgumentParser()
+    p.add_argument('--scenario', choices=['crossing', 'temporary', 'permanent'], required=True)
+    p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--output', default='artifacts/obstacles.jsonl')
+    p.add_argument('--trigger-x', type=float, default=11.)
+    p.add_argument('--trigger-y', type=float, default=10.5)
+    p.add_argument('--trigger-radius', type=float, default=1.8)
+    args = p.parse_args(rclpy.utilities.remove_ros_args()[1:])
+    rclpy.init()
+    n = Node('scenario_controller', parameter_overrides=[Parameter('use_sim_time', value=True)])
+    # 保存机器人真值位姿，以空间位置触发临时和移动障碍。
+    current = [None]
+    n.create_subscription(PoseStamped, '/ground_truth/pose', lambda m: current.__setitem__(0, m), 10)
+    pub = n.create_publisher(PoseStamped, '/scenario/box_pose', 10)
+    velocity_pub = n.create_publisher(Twist, '/scenario/cmd_vel', 1)
+    output = Path(args.output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    log = output.open('a', encoding='utf-8', buffering=1)
+
+    # 记录夹具本次指令的预期位置和仿真时间；实际位置由独立真值节点采样。
+    def record(name, x, y):
+        m = PoseStamped()
+        m.header.stamp = n.get_clock().now().to_msg()
+        m.header.frame_id = name
+        m.pose.position.x = float(x)
+        m.pose.position.y = float(y)
+        m.pose.position.z = .5
+        m.pose.orientation.w = 1.
         pub.publish(m)
-        log.write(json.dumps({'sim_s':n.get_clock().now().nanoseconds*1e-9,'fixture':name,'x':x,'y':y,'seed':args.seed})+'\n')
-        rclpy.spin_once(n,timeout_sec=.01)
-    def move(name,x,y):
-        request=f'name: "{name}", position: {{x: {x}, y: {y}, z: 0.5}}, orientation: {{w: 1}}'
-        completed=subprocess.run(['gz','service','-s','/world/warehouse/set_pose','--reqtype','gz.msgs.Pose','--reptype','gz.msgs.Boolean','--timeout','3000','--req',request],capture_output=True,text=True,timeout=5)
-        if completed.returncode or 'true' not in completed.stdout: raise RuntimeError('Gazebo set_pose failed: '+completed.stdout+completed.stderr)
-        record(name,x,y)
+        log.write(json.dumps({
+            'sim_s': n.get_clock().now().nanoseconds * 1e-9,
+            'fixture': name,
+            'x': x,
+            'y': y,
+            'seed': args.seed
+        }) + '\n')
+        rclpy.spin_once(n, timeout_sec=.01)
+
+    # 通过 Gazebo 服务放置夹具，服务确认成功后记录本次请求。
+    def move(name, x, y):
+        request = f'name: "{name}", position: {{x: {x}, y: {y}, z: 0.5}}, orientation: {{w: 1}}'
+        completed = subprocess.run(
+            ['gz', 'service', '-s', '/world/warehouse/set_pose', '--reqtype', 'gz.msgs.Pose', '--reptype', 'gz.msgs.Boolean', '--timeout', '3000', '--req', request],
+            capture_output=True,
+            text=True,
+            timeout=5
+        )
+        if completed.returncode or 'true' not in completed.stdout:
+            raise RuntimeError('Gazebo set_pose failed: ' + completed.stdout + completed.stderr)
+        record(name, x, y)
+
+    # 给移动箱体发送速度，默认值用于停止箱体。
     def velocity(x=0.):
-        message=Twist(); message.linear.x=x; velocity_pub.publish(message)
+        message = Twist()
+        message.linear.x = x
+        velocity_pub.publish(message)
+
     try:
-        if args.scenario=='permanent':
-            for name,x,y in [('enclosure_west',16.,12.),('enclosure_east',18.,12.),('enclosure_south',17.,11.),('enclosure_north',17.,13.)]: move(name,x,y)
+        # 永久场景用围挡阻塞目标，其他场景等机器人到达互动区域。
+        if args.scenario == 'permanent':
+            for name, x, y in [
+                ('enclosure_west', 16., 12.),
+                ('enclosure_east', 18., 12.),
+                ('enclosure_south', 17., 11.),
+                ('enclosure_north', 17., 13.)
+            ]:
+                move(name, x, y)
         else:
-            deadline=time.monotonic()+300
+            deadline = time.monotonic() + 300
+
             def triggered():
-                if current[0] is None: return False
-                p=current[0].pose.position
-                return p.y<=args.trigger_y and math.hypot(p.x-args.trigger_x,p.y-args.trigger_y)<=args.trigger_radius
-            while not triggered() and time.monotonic()<deadline: rclpy.spin_once(n,timeout_sec=.1)
-            if not triggered(): raise TimeoutError('obstacle interaction region not reached')
-            start_x=args.trigger_x if args.scenario=='temporary' else args.trigger_x-1.
-            move('scenario_box',start_x,args.trigger_y)
-            start=n.get_clock().now().nanoseconds*1e-9
-            duration=5. if args.scenario=='temporary' else 6.
-            while n.get_clock().now().nanoseconds*1e-9-start<duration:
-                elapsed=n.get_clock().now().nanoseconds*1e-9-start
-                velocity(0. if args.scenario=='temporary' else .25)
-                record('scenario_box',start_x+(0 if args.scenario=='temporary' else .25*elapsed),args.trigger_y)
-                next_sim=n.get_clock().now().nanoseconds*1e-9+.05
-                while n.get_clock().now().nanoseconds*1e-9<next_sim: rclpy.spin_once(n,timeout_sec=.02)
+                if current[0] is None:
+                    return False
+                p = current[0].pose.position
+                return p.y <= args.trigger_y and math.hypot(
+                    p.x - args.trigger_x,
+                    p.y - args.trigger_y
+                ) <= args.trigger_radius
+
+            while not triggered() and time.monotonic() < deadline:
+                rclpy.spin_once(n, timeout_sec=.1)
+            if not triggered():
+                raise TimeoutError('obstacle interaction region not reached')
+            start_x = args.trigger_x if args.scenario == 'temporary' else args.trigger_x - 1.
+            move('scenario_box', start_x, args.trigger_y)
+            start = n.get_clock().now().nanoseconds * 1e-9
+            # 临时场景停放 5 仿真秒，穿越场景匀速移动 6 仿真秒。
+            duration = 5. if args.scenario == 'temporary' else 6.
+            while n.get_clock().now().nanoseconds * 1e-9 - start < duration:
+                elapsed = n.get_clock().now().nanoseconds * 1e-9 - start
+                velocity(0. if args.scenario == 'temporary' else .25)
+                record(
+                    'scenario_box',
+                    start_x + (0 if args.scenario == 'temporary' else .25 * elapsed),
+                    args.trigger_y
+                )
+                next_sim = n.get_clock().now().nanoseconds * 1e-9 + .05
+                while n.get_clock().now().nanoseconds * 1e-9 < next_sim:
+                    rclpy.spin_once(n, timeout_sec=.02)
             velocity()
-            move('scenario_box',-5.,-5.)
+            move('scenario_box', -5., -5.)
         return 0
-    except Exception as e: print(str(e),file=sys.stderr); return 1
+    except Exception as e:
+        print(str(e), file=sys.stderr)
+        return 1
     finally:
-        for _ in range(3): velocity(); rclpy.spin_once(n,timeout_sec=.01)
-        log.close(); n.destroy_node(); rclpy.try_shutdown()
-if __name__=='__main__': sys.exit(main())
+        for _ in range(3):
+            velocity()
+            rclpy.spin_once(n, timeout_sec=.01)
+        log.close()
+        n.destroy_node()
+        rclpy.try_shutdown()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

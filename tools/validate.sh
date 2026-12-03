@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Full, reproducible validation entrypoint. Long physical suites are opt-in.
+# 按阶段执行可复现的验收，默认运行单元和集成测试，仿真套件需显式选择。
 set -eo pipefail
 project_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 stage="${1:-unit}"
@@ -11,6 +11,8 @@ source "$build_workspace/install/setup.bash"
 cd "$build_workspace"
 run_dir="${AMR_VALIDATION_DIR:-artifacts/acceptance_$(date -u +%Y%m%dT%H%M%SZ)}"
 mkdir -p "$run_dir"
+
+# 将原始测试诊断与汇总一并留档，便于追踪失败用例。
 unit() {
   local diagnostics="$build_workspace/artifacts/unit_diagnostics/$(date -u +%Y%m%dT%H%M%SZ)"
   mkdir -p "$diagnostics"
@@ -18,20 +20,43 @@ unit() {
   TMPDIR="$diagnostics" PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --showlocals" colcon test --packages-select amr_mission amr_navigation amr_simulation amr_bringup --event-handlers console_direct+ | tee "$run_dir/unit.log"
   colcon test-result --verbose | tee "$run_dir/test_result.log"
 }
-navigation() { python3 "$project_dir/tools/run_navigation_validation.py" --output "$run_dir/m1" --real-time-factor "$factor"; }
-startup() { ros2 run amr_bringup scenario_runner --suite m0_startup --repeat 5 --domain-id 100 --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/startup"; }
-m2() { ros2 run amr_bringup scenario_runner --suite m2_happy_path --repeat 10 --seed 42 --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/m2"; }
+
+navigation() {
+  python3 "$project_dir/tools/run_navigation_validation.py" --output "$run_dir/m1" --real-time-factor "$factor"
+}
+
+startup() {
+  ros2 run amr_bringup scenario_runner \
+    --suite m0_startup --repeat 5 --domain-id 100 --headless \
+    --real-time-factor "$factor" --fail-fast --output "$run_dir/startup"
+}
+
+m2() {
+  ros2 run amr_bringup scenario_runner \
+    --suite m2_happy_path --repeat 10 --seed 42 --headless \
+    --real-time-factor "$factor" --fail-fast --output "$run_dir/m2"
+}
+
+# 先补齐正常运输样本，再执行故障回归。
 m3() {
   python3 "$project_dir/tools/fill_normal_samples.py" --output "$run_dir/m3_happy" --seed 42 --count 30 --real-time-factor "$factor"
   faults
 }
+
 faults() {
-  ros2 run amr_bringup scenario_runner --suite m3_regression --repeat 5 --seed 42 --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/m3_regression"
+  ros2 run amr_bringup scenario_runner \
+    --suite m3_regression --repeat 5 --seed 42 --headless \
+    --real-time-factor "$factor" --fail-fast --output "$run_dir/m3_regression"
 }
+
 obstacles() {
-  # Development regression starts at the observed failing seed; kept outside M3.
-  ros2 run amr_bringup scenario_runner --cases crossing temporary --repeat 5 --seed 46 --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/obstacle_probe"
+  # 从曾失败的种子开始重做障碍回归，并将结果单独留存。
+  ros2 run amr_bringup scenario_runner \
+    --cases crossing temporary --repeat 5 --seed 46 --headless \
+    --real-time-factor "$factor" --fail-fast --output "$run_dir/obstacle_probe"
 }
+
+# 将登记参数固定到当前批次，发现登记变化时要求使用新的实验目录。
 freeze_registration() {
   if [[ -f "$run_dir/m4_registration.json" ]]; then
     cmp -s "$project_dir/tools/m4_registration.json" "$run_dir/m4_registration.json" || {
@@ -41,23 +66,32 @@ freeze_registration() {
     cp "$project_dir/tools/m4_registration.json" "$run_dir/m4_registration.json"
   fi
 }
+
 preflight() {
   freeze_registration
-  # Functional preflight is retained separately and never enters paired statistics.
+  # 功能预检留在独立目录，正式配对统计只使用 m4 样本。
   for profile in baseline candidate; do
-    ros2 run amr_bringup scenario_runner --suite narrow_aisle --profile "$profile" --repeat 1 --seed 45 --headless --real-time-factor 3 --fail-fast --output "$run_dir/m4_preflight"
+    ros2 run amr_bringup scenario_runner \
+      --suite narrow_aisle --profile "$profile" --repeat 1 --seed 45 \
+      --headless --real-time-factor 3 --fail-fast --output "$run_dir/m4_preflight"
   done
 }
+
 experiments() {
   freeze_registration
   python3 "$project_dir/tools/check_m4_preflight.py" --input "$run_dir/m4_preflight"
-  # Validate the candidate's mission/fault behavior before expensive paired sampling.
-  ros2 run amr_bringup scenario_runner --suite m3_regression --profile candidate --repeat 1 --seed 42 --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/m4_regression"
+  # 正式采样前先检查请求候选策略时的运输故障语义。
+  ros2 run amr_bringup scenario_runner \
+    --suite m3_regression --profile candidate --repeat 1 --seed 42 \
+    --headless --real-time-factor "$factor" --fail-fast --output "$run_dir/m4_regression"
   for profile in baseline candidate; do
-    ros2 run amr_bringup scenario_runner --suite narrow_aisle --profile "$profile" --repeat 30 --seed 42 --headless --real-time-factor 3 --fail-fast --output "$run_dir/m4"
+    ros2 run amr_bringup scenario_runner \
+      --suite narrow_aisle --profile "$profile" --repeat 30 --seed 42 \
+      --headless --real-time-factor 3 --fail-fast --output "$run_dir/m4"
   done
   ros2 run amr_bringup metrics_report --input "$run_dir/m4" --compare baseline candidate --metric sim --output "$run_dir/m4_comparison.md"
 }
+
 case "$stage" in
   unit) unit;;
   startup) startup;;
