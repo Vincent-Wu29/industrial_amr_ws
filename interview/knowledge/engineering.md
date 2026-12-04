@@ -55,3 +55,31 @@ RViz 显示 LaserScan 时要把数据转换到 Fixed Frame。排障先比较切�
 - 把组合变换缺失直接归因给单一发布节点，没有逐段隔离。
 
 [完整原始面试记录](../sessions/2026-12-03.md#q013)
+
+## Q023 Nav2 到底盘的速度指令链路排障
+
+仿真里，RViz 已经显示一条通往目标点的全局路径，但 AMR 一直停在原地。结合这个项目，你会怎样沿速度指令链路定位问题？
+
+### 面试参考回答
+
+我会先确认 Mission 处于导航阶段，当前 Nav2 目标还在执行。若状态已经到等待装卸或停车清理，静止可能符合任务预期。RViz 的路径只说明规划器曾生成过路径，接下来要确认本次控制有没有产生速度。
+
+在运输模式下，我会在机器人应该移动的同一时间段比较三个话题，用 `ros2 topic echo` 查速度值和时间戳，用 `ros2 topic hz` 看更新频率。先看 `/cmd_vel_plan`。如果这里没有持续的非零速度，查 `controller_server` 的生命周期、`FollowPath` 状态、局部代价地图和 TF。若这里有非零命令，而 `/cmd_vel_nav` 为零或没有更新，就查 `collision_monitor` 的状态、`/scan` 新鲜度以及机器人附近的障碍。
+
+如果 `/cmd_vel_nav` 有非零命令，但 `/diff_drive_controller/cmd_vel` 没收到非零，我会看 `/motion_guard/enabled` 和 Guard 日志，核对运动许可、心跳、仿真时钟、传感器和命令时间戳。若底盘话题有持续的新鲜非零命令，才转向 `ros2_control`、Gazebo 和轮关节反馈，确认控制器已激活，再对照 `/joint_states`、`/odom` 判断车轮和车体是否响应。
+
+### 核心知识点
+
+排查时同时看消息是否存在、`twist.linear.x` 和 `twist.angular.z` 是否非零、`header.stamp` 是否新鲜。看到话题持续发布也可能只是周期性的零速。相邻两个话题的差异只能缩小排查范围，还需要节点状态、日志或传感器数据判断这一层为何停发、过滤或撤权。用 `/joint_states` 和 `/odom` 验证控制指令是否产生物理响应。
+
+### 项目中的应用
+
+运输模式的启动文件将 Nav2 速度重映射至 `/cmd_vel_plan`。`collision_monitor` 处理激光数据后输出 `/cmd_vel_nav`，再由 MotionGuard 检查许可和新鲜度，转发至 `/diff_drive_controller/cmd_vel`。纯导航模式由 Collision Monitor 直接输出给差速控制器。差速控制器使用位置反馈并设置 `0.5 s` 命令超时。[启动接线](../../src/amr_bringup/launch/system.launch.py#L140) · [Collision Monitor 配置](../../src/amr_navigation/config/nav2.yaml#L31) · [MotionGuard](../../src/amr_mission/src/motion_guard.cpp#L24) · [底盘配置](../../src/amr_simulation/config/controllers.yaml#L19)
+
+### 常见错误
+
+- 看到 RViz 的路径就认为当前控制器已经输出非零速度。
+- 只观察消息频率，遗漏速度值、消息时间戳或任务已经进入停车阶段。
+- 看到 `/cmd_vel_nav` 有非零命令就断言车轮已经接到并执行。
+
+[完整原始面试记录](../sessions/2026-12-04.md#q023)
