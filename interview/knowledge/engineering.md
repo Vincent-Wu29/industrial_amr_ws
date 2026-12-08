@@ -83,3 +83,29 @@ RViz 显示 LaserScan 时要把数据转换到 Fixed Frame。排障先比较切�
 - 看到 `/cmd_vel_nav` 有非零命令就断言车轮已经接到并执行。
 
 [完整原始面试记录](../sessions/2026-12-04.md#q023)
+
+## Q030 运动门控零速的状态与日志排查
+
+在运输模式下，`/cmd_vel_plan` 和 `/cmd_vel_nav` 都在持续发布非零速度，但 `/diff_drive_controller/cmd_vel` 持续为零。你会优先检查哪个节点，用什么证据判断速度为什么没有转发？
+
+### 面试参考回答
+
+我会先查 `motion_guard`，因为它订阅 `/cmd_vel_nav`，并把符合条件的速度转发到底盘。先对照 `/mission/state` 和 `/motion_guard/enabled`。如果处于到站停车、等待装卸或取消清理，许可关闭并发零速度符合预期。
+
+如果任务仍在导航，我会查门控是否曾打开、何时关闭，再对齐那一时刻的日志。比如看到 `COMMAND_STAMP`，就把速度命令的 `header.stamp` 和仿真时间对照。看到 `HEARTBEAT_SENSOR_OR_CLOCK`，就查 `/mission/heartbeat`、`/clock`、`/scan` 和 `/odom`。如果报 `VELOCITY_LIMIT`，就核对前向和角速度是否超限，以及是否有其他不受支持的速度分量。用任务阶段、许可变化和日志说明为何没转发。
+
+### 核心知识点
+
+`/cmd_vel_nav` 是门控输入，`/diff_drive_controller/cmd_vel` 是底盘命令。转发非零速度需有显式许可且校验通过。许可关闭时 Guard 周期性输出零速度，正常主动关闭与异常撤权都可能显示 `false`。需要用任务状态和日志区分。Guard 同时检查传感器的接收间隔与消息时间戳，持续发布也可能伴随时间戳过期。
+
+### 项目中的应用
+
+`MotionGuard` 发布 `/motion_guard/enabled`。收速回调检查许可、命令时间戳和速度，墙钟定时器检查仿真推进等健康条件。`MissionCore` 在导航结束或任务终止时发出 `DisableGuard`。测试覆盖非零时间戳保留、过期命令撤权和等待时的传感器失效。[门控实现](../../src/amr_mission/src/motion_guard.cpp#L24) · [撤权日志](../../src/amr_mission/src/motion_guard.cpp#L167) · [到站撤权](../../src/amr_mission/src/mission_core.cpp#L203) · [门控测试](../../src/amr_mission/test/test_motion_guard.py#L18)
+
+### 常见错误
+
+- 看到许可 `false` 就断定是异常撤权，遗漏业务主动关闭或未获许可。
+- 用消息频率替代时间戳年龄或速度合法性检查。
+- 跳过门控状态，直接把零速归因给 Nav2 或差速控制器。
+
+[完整原始面试记录](../sessions/2026-12-07.md#q030)

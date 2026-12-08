@@ -47,3 +47,27 @@
 - 工作空间已构建后，直接在新 Shell 运行包而漏了加载安装环境。
 
 [完整原始面试记录](../sessions/2026-12-03.md#q015)
+
+## Q029 新终端加载工作空间与查询安装前缀
+
+当前目录是已经构建成功的 ROS 2 工作空间根目录。旧终端能找到 `amr_mission`，新开的 Bash 终端却只能找到 ROS 2 系统包。你会在新终端执行什么命令，让 `ros2 pkg prefix amr_mission` 查到项目的安装路径？
+
+### 面试参考回答
+
+我会在新开的 Bash 中，从工作空间根目录执行 `source install/setup.bash`。`source` 让这个脚本在当前 Shell 中运行，把工作空间的安装前缀加入 ROS 2 的包搜索环境。接着运行 `ros2 pkg prefix amr_mission`，看它解析到的安装前缀是否属于当前这个工作空间。旧终端已加载过这套环境，新终端需要从自己的 Shell 启动流程加载。
+
+### 核心知识点
+
+构建产物和 Shell 搜索环境分别存在。`colcon build` 安装软件包并生成环境脚本，`source` 让脚本的环境变量修改在当前 Bash 及后续子进程里生效。ROS 2 通过 ament 索引从安装前缀查找包，`AMENT_PREFIX_PATH` 是相关搜索变量，`ros2 pkg prefix` 可打印实际命中的前缀。
+
+### 项目中的应用
+
+项目 README 在构建后明确执行 `source install/setup.bash`，并为默认 WSL 工作空间给出绝对路径的加载方式。仓库测试也从 `AMENT_PREFIX_PATH` 查找已安装的 Mission 可执行文件。[构建后加载](../../README.md#L30) · [新终端说明](../../README.md#L45) · [安装路径查询示例](../../src/amr_mission/test/test_ros_integration.py#L114)
+
+### 常见错误
+
+- 用 `bash install/setup.bash` 在子进程里执行，再期待当前终端保留变量修改。
+- 在工作空间外使用相对路径 `install/setup.bash`。
+- 只确认包名可查，遗漏同名包来自哪个安装前缀。
+
+[完整原始面试记录](../sessions/2026-12-07.md#q029)
