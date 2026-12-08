@@ -114,3 +114,79 @@
 - 把缓存深度 1 理解成保存任务的全部历史。
 
 [完整原始面试记录](../sessions/2026-12-02.md#q009)
+
+## Q032 reliable 发布与 best_effort 订阅的匹配
+
+假设 `/scan` 发布端使用 `reliable`，一个调试节点用 `best_effort` 订阅，其他 QoS 策略均兼容。这两个端点能匹配吗？请说明原因。
+
+### 面试参考回答
+
+可以。ROS 2 QoS 兼容性按请求与提供模型判断。订阅端用 `best_effort`，接受尽力而为的传输；发布端提供 `reliable`，满足了这项要求。题目已假设其余 QoS 兼容，所以这两个端点可以匹配。反过来，如果订阅端要求 `reliable`，发布端只提供 `best_effort`，可靠性这一项会造成不匹配。
+
+### 核心知识点
+
+可靠性匹配有方向。发布端提供的可靠性要达到订阅端请求的等级，同一个话题上不同端点分别匹配。`best_effort` 订阅仍按尽力而为的可靠性语义工作。排查实际系统可以用 `ros2 topic info /scan -v` 查看端点 QoS，再逐项判断兼容性。[ROS 2 Jazzy QoS 官方文档](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst)
+
+### 项目中的应用
+
+题目为假设配置。项目实际的 Gazebo 桥接对 `/scan` 采用 `SENSOR_DATA`，MotionGuard 使用 `rclcpp::SensorDataQoS()`，就绪监控使用 `qos_profile_sensor_data` 订阅。[激光桥接](../../src/amr_simulation/config/bridge.yaml#L6) · [MotionGuard](../../src/amr_mission/src/motion_guard.cpp#L30) · [就绪监控](../../src/amr_bringup/scripts/readiness_monitor#L43)
+
+### 常见错误
+
+- 把可靠性匹配当成两侧必须设置相同值。
+- 把提供和请求的判断方向调换。
+- 认为可靠性匹配就可以跳过对其他 QoS 的检查。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q032)
+
+## Q033 volatile 订阅与晚加入的历史样本
+
+一个监控节点用 `volatile` 订阅 `/mission/state`。发布端用 `transient_local`，在它加入前已经缓存了一条状态，其他 QoS 策略均兼容。订阅匹配后，这个节点能收到那条加入前的状态吗？请说明原因。
+
+### 面试参考回答
+
+不能收到之前那条。`transient_local` 发布端会保留已有状态，`volatile` 订阅端只接收匹配后新发布的状态。两端可以正常匹配，监控节点会从之后发布的数据开始接收。
+
+如果面板启动时就想读到已有状态，可以把订阅端也设为 `transient_local`，并保持其余 QoS 兼容。发布者仍在线且缓存中有一条状态时，就可以在匹配后获得这条快照。
+
+### 核心知识点
+
+端点的 QoS 兼容性决定是否能通信，参与匹配前已发送的样本是否会交付由双方的持久性设置决定。缓存深度限制可保留的样本数量。这个项目的 `/mission/state` 发布端深度为 1，可向正确配置的晚加入订阅者提供最近一条快照。[ROS 2 Jazzy QoS 官方文档](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/Concepts/Intermediate/About-Quality-of-Service-Settings.rst)
+
+### 项目中的应用
+
+`MissionNode` 以 `rclcpp::QoS(1).reliable().transient_local()` 发布 `/mission/state`。工位模拟节点的状态订阅也使用 `TRANSIENT_LOCAL` 和深度 1。周期更新或状态事件都会产生新样本。[状态发布者](../../src/amr_mission/src/mission_node.cpp#L129) · [工位状态订阅者](../../src/amr_mission/scripts/simulated_station#L24) · [接口说明](../../docs/interfaces.md#L12)
+
+### 常见错误
+
+- 把未收到历史样本理解成端点完全不兼容。
+- 只配置发布端持久性就期待每个新订阅者都收到缓存。
+- 把深度 1 当成保留所有任务历史。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q033)
+
+## Q034 多线程 Executor 与默认互斥回调组
+
+假设把 `MissionNode` 改用 `MultiThreadedExecutor`，`/mission/get_transport` 服务和任务定时器仍使用节点的默认 Callback Group。这两个回调能同时执行吗？请说明原因。
+
+### 面试参考回答
+
+不能同时执行。`MultiThreadedExecutor` 有多条工作线程，可是题设里的查询服务和任务定时器都在同一个默认 Callback Group。默认组是 `MutuallyExclusive`。如果正在执行 `get_transport`，即使另有空闲线程，也要等这个回调结束，才能执行同组里的定时器。反过来也一样。
+
+如果确实要让它们并行，可以让两个回调进入不同的互斥组，用多线程执行器调度。但项目的查询读 `MissionCore` 快照，定时器会更新它。允许两者同时运行时，就需要对同一份共享状态使用一致的同步策略。
+
+### 核心知识点
+
+Executor 提供执行线程并选择可运行的回调，Callback Group 约束回调能否重叠。一个 `MutuallyExclusive` 组同一时刻最多执行一个回调。不同组在有可用线程且回调就绪时可以并行。`Reentrant` 组允许同组不同回调乃至同一回调的多个调用重叠，代码需满足并发访问条件。[ROS 2 Jazzy 官方指南](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/How-To-Guides/Using-callback-groups.rst) · [rclcpp 默认组源码](https://github.com/ros2/rclcpp/blob/jazzy/rclcpp/src/rclcpp/node_interfaces/node_base.cpp#L134)
+
+### 项目中的应用
+
+当前 `MissionNode` 通过 `rclcpp::spin()` 串行处理这两个回调。查询服务调用 `core_->find()`，定时器周期调用 `core_->tick()`，创建时均使用默认回调组。题设只改变执行器。[查询服务](../../src/amr_mission/src/mission_node.cpp#L163) · [任务定时器](../../src/amr_mission/src/mission_node.cpp#L243) · [节点入口](../../src/amr_mission/src/mission_node.cpp#L662)
+
+### 常见错误
+
+- 认为执行器有多条线程，所有就绪回调都能同时执行。
+- 认为互斥组的限制会跨所有回调组。
+- 将回调改到不同组之后，忽略原本靠串行访问的共享数据。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q034)

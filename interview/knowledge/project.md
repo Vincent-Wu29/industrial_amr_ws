@@ -251,3 +251,55 @@ Nav2 返回到达 A01 成功后，任务状态从 `ToPickup` 进入 `DockPickup`
 - 用可控假子动作的成功结论代替物理运动验证。
 
 [完整原始面试记录](../sessions/2026-12-07.md#q026)
+
+## Q038 取消终态与未决的 Nav2 goal
+
+Mission 已受理取消请求，机器人已停稳，运动门控也已关闭，但先前发给 Nav2 的 goal 仍未收到接受或拒绝响应。此时上游查询任务，你会报告 `CANCELED` 吗？请结合项目说明理由。
+
+### 面试参考回答
+
+现在不能报告 `CANCELED`。清理预算未耗尽时会查到 `STOPPING`。机器人确实已经停稳，运动许可也关闭了，但这两项只能说明运动侧的条件满足。Nav2 尚未回复，目标仍然是 `pending`，服务端可能随后接受它。
+
+接下来如果 Nav2 拒绝目标，未决状态就可以清掉，所有清理条件满足后进入 `CANCELED`。如果 Nav2 晚接受，Mission 会用返回的 handle 发定向取消，等 Nav2 目标真正终结后，再检查是否可以结束业务任务。若清理预算耗尽时目标仍未决，项目返回 `FAILED`，错误码是 `CANCEL_NOT_CONFIRMED`，同时锁定故障。
+
+### 核心知识点
+
+`unresolved_nav()` 是 `pending_ || nav_active_`。Goal 响应先消除“是否已经接受”的不确定性，接受会让目标从 pending 进入 active，拒绝则无活动目标。`STOPPING` 完成条件还要求无待完成的使能请求、车辆停稳且门控关闭。清理采用默认 5 秒单调墙钟时限。
+
+### 项目中的应用
+
+`nav_response()` 保留晚接受的清理责任，`MissionNode` 先保存 handle，再由 `drain()` 定向取消。`tick()` 的 `Stopping` 分支检查全部清理条件，`find()` 返回查询时的活动或历史快照。T08 覆盖清理超时以及失败后仍处理晚接受目标。[目标响应](../../src/amr_mission/src/mission_core.cpp#L159) · [保存 handle](../../src/amr_mission/src/mission_node.cpp#L529) · [清理与查询](../../src/amr_mission/src/mission_core.cpp#L400) · [T08](../../src/amr_mission/test/core_tests.cpp#L38)
+
+### 常见错误
+
+- 把停稳和门控关闭当成下游 Action 已终结。
+- 把所有 goal 响应都当成目标已经结束。
+- 把取消未确认的错误码当成一个独立的任务状态。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q038)
+
+## Q039 AMCL 生命周期与定位就绪判据
+
+在固定地图模式下，`ros2 node list` 已经能看到 `/amcl`，但项目的定位就绪信号一直是 `false`。你会如何确认 AMCL 的生命周期状态和定位是否真的就绪？
+
+### 面试参考回答
+
+我会先执行 `ros2 lifecycle get /amcl`，确认 AMCL 是否处于 `active`。如果还没激活，再查 `/map_server` 的生命周期以及 `/system/physical_ready` 和启动协调器日志。这个项目先等仿真时钟、传感器、控制器与局部 TF 就绪，然后依次配置并激活 `map_server`、AMCL。
+
+如果 AMCL 已经 active，我会看 `/diagnostics` 里的 `system/readiness`。定位侧要看到有效的 `/map`、已建立的 `/amcl_pose`，还要能查到新鲜的 `map → base_footprint`。项目检查 AMCL 位姿协方差是否有限以及 x、y 方差是否低于阈值。如果诊断是 `AMCL not initialized`，就往初始位姿、激光和相关 TF 查。如果报 `TF stale`，再检查变换时间和 `/clock`。项目等定位就绪后才继续启用 Nav2 控制器和后续节点。
+
+### 核心知识点
+
+可发现、生命周期激活、定位输出有效分别有不同的观测方式。`/system/localization_ready` 继承物理就绪检查，再检查地图、AMCL 估计和全局 TF；`/system/ready` 在此基础上还要求各生命周期状态为 active 且查询结果未过期。诊断应根据具体未通过的条件定位，不宜把定位迟迟未就绪直接归因给单个节点。
+
+### 项目中的应用
+
+`readiness_monitor` 从 `/amcl_pose` 的协方差设置 AMCL 初始化标记，检查 `map → base_footprint` 的最新变换及时间戳，并发布定位状态和诊断。`lifecycle_coordinator` 按节点顺序迁移，并在启动 `controller_server` 前等待定位状态为真。[AMCL 位姿检查](../../src/amr_bringup/scripts/readiness_monitor#L88) · [定位与总就绪条件](../../src/amr_bringup/scripts/readiness_monitor#L150) · [协调顺序](../../src/amr_bringup/scripts/lifecycle_coordinator#L117)
+
+### 常见错误
+
+- 用 `ros2 node list` 代替生命周期查询。
+- 看到 AMCL active 后就推断定位就绪。
+- 只确认 TF 存在，漏掉变换时间戳。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q039)

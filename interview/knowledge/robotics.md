@@ -105,3 +105,29 @@ AMCL 用里程计提供的相对位移和转角预测可能的位姿，再把当
 - 混淆新建地图的任务和已有地图上的位姿估计。
 
 [完整原始面试记录](../sessions/2026-12-04.md#q024)
+
+## Q031 固定地图下 AMCL 的 TF 发布权属
+
+固定地图模式下，TF 检查显示 `odom → base_footprint` 正常，但 `map → odom` 缺失。你会优先检查哪个节点？请说明它为什么负责这段变换。
+
+### 面试参考回答
+
+我会先查 `/amcl`。在固定地图模式里，AMCL 结合激光扫描、已知地图和里程计运动估计，得到车体在 `map` 下的位置和朝向。底盘控制器已经给出车体在 `odom` 下的位姿。AMCL 对照这两份位姿，求出 `map → odom`，两段变换一组合，就能得到机器人在地图中的位姿。全局修正发生在 `map → odom`，底盘继续发布连续的 `odom → base_footprint`。
+
+具体排查时，我会确认 `/amcl` 已经进入 active，收到了地图和新鲜的 `/scan`，并有合适的初始位姿，再检查 `/amcl_pose` 和 `tf_broadcast` 配置。
+
+### 核心知识点
+
+`map → base_footprint` 由 `map → odom` 和 `odom → base_footprint` 组合得到。用齐次变换写，`T_map_odom = T_map_base × inverse(T_odom_base)`。AMCL 发布的对齐关系可以随定位结果更新，底盘负责维护能连续跟踪车辆运动的局部 `odom` 坐标系。
+
+### 项目中的应用
+
+`system.launch.py` 的固定地图分支启动 `map_server` 与 AMCL。`nav2.yaml` 的 AMCL 参数包括 `/scan`、`global_frame_id: map`、`odom_frame_id: odom`、初始位姿与 `tf_broadcast: true`。差速控制器以 `enable_odom_tf: true` 发布 `odom → base_footprint`。[启动分支](../../src/amr_bringup/launch/system.launch.py#L149) · [AMCL 参数](../../src/amr_navigation/config/nav2.yaml#L1) · [差速控制配置](../../src/amr_simulation/config/controllers.yaml#L17)
+
+### 常见错误
+
+- 把地图固定等同于 `map → odom` 固定。
+- 用“修正里程计”暗示 AMCL 会直接改写底盘 TF 或 `/odom`。
+- 只看到 `odom → base_footprint` 正常就认为地图下位姿也已经可用。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q031)

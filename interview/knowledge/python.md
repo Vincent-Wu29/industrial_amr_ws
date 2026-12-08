@@ -73,3 +73,77 @@ with open("events.jsonl", encoding="utf-8") as log:
 - 用宽泛异常把字段处理等其他错误也吞掉。
 
 [完整原始面试记录](../sessions/2026-12-03.md#q017)
+
+## Q036 逐行筛选 JSONL 并输出事件类型
+
+有一个很大的 `events.jsonl`，每行都是合法的 JSON 事件，包含 `task_id` 和 `event_type`。请写一段 Python 代码，逐行读取文件，只打印 `task_id` 为 `TASK-001` 的事件的 `event_type`。
+
+### 面试参考回答
+
+我会直接迭代打开的文件，每次解析一行。当前事件的任务 ID 匹配时，立即打印它的事件类型。下面假设在日志所在目录运行。
+
+```python
+import json
+
+with open("events.jsonl", encoding="utf-8") as events:
+    for line in events:
+        event = json.loads(line)
+        if event["task_id"] == "TASK-001":
+            print(event["event_type"])
+```
+
+### 核心知识点
+
+JSONL 每一行可单独解析。`json.loads()` 把 JSON 对象解析成 Python 字典，题设保证两个字段存在，可以用键直接索引。逐行读取后当场输出，不需要把匹配记录累积起来。处理单条记录所需的内存主要由该条记录的大小决定。
+
+### 项目中的应用
+
+任务节点写出的 `events.jsonl` 包含 `task_id` 和 `event_type`。项目统计脚本同样按字典键访问这两个字段；它的读取方式服务于自身的批量统计，大文件筛选示例使用文件迭代。[事件写入](../../src/amr_mission/src/mission_node.cpp#L372) · [统计脚本字段读取](../../src/amr_bringup/scripts/metrics_report#L47)
+
+### 常见错误
+
+- 对 Python 字典使用点号取 JSON 字段。
+- 把整条字典打印出来，遗漏只输出指定字段的要求。
+- 用根目录绝对路径指代当前目录里的日志。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q036)
+
+## Q037 JSONL 坏行的行号与标准错误
+
+现在同一份 `events.jsonl` 可能混入损坏的 JSON 行。请修改刚才的程序，遇到坏行时把行号和解析错误写到标准错误，并继续筛选后面的事件。
+
+### 面试参考回答
+
+从 1 开始给文件行编号。解析失败时把行号和异常写到标准错误，然后跳过本行。有效且匹配 ID 的记录继续输出事件类型。参考代码假设在日志所在目录运行。
+
+```python
+import json
+import sys
+
+with open("events.jsonl", encoding="utf-8") as events:
+    for line_no, line in enumerate(events, start=1):
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError as exc:
+            print(f"第 {line_no} 行解析失败：{exc}", file=sys.stderr)
+            continue
+
+        if event["task_id"] == "TASK-001":
+            print(event["event_type"])
+```
+
+### 核心知识点
+
+`enumerate(iterable, start=1)` 逐个产生 `(序号, 元素)`。`JSONDecodeError` 对应文本解析失败，参数类型错误则会触发 `TypeError`。让 `try` 在循环中只包住解析，可以跳过一条坏数据。标准输出保留给结果，诊断写入标准错误。
+
+### 项目中的应用
+
+项目的 `metrics_report` 也以 `line_no, line` 解包并在坏行后继续。该脚本把诊断追加到 `problems`，本题的终端筛选代码把诊断写到标准错误。[项目坏行处理](../../src/amr_bringup/scripts/metrics_report#L33)
+
+### 常见错误
+
+- 写反 `enumerate` 的解包顺序。
+- 从 0 开始报告面向人工阅读的文件行号。
+- 把报错写进标准输出，混入待处理的事件类型。
+
+[完整原始面试记录](../sessions/2026-12-08.md#q037)
