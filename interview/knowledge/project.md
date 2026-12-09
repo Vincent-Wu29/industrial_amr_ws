@@ -303,3 +303,31 @@ Mission 已受理取消请求，机器人已停稳，运动门控也已关闭，
 - 只确认 TF 存在，漏掉变换时间戳。
 
 [完整原始面试记录](../sessions/2026-12-08.md#q039)
+
+## Q044 AMCL 激活后的定位就绪排查
+
+在固定地图模式下，你已经确认 `/amcl` 的生命周期状态为 `active`，但 `/system/localization_ready` 仍为 `false`。你会查看哪些运行时证据，定位具体是哪项就绪条件没满足？
+
+### 面试参考回答
+
+我先看 `/diagnostics` 的 `system/readiness`，同时读 `/system/physical_ready`。如果物理就绪为 `false`，我按诊断检查 `/clock` 是否推进，`/scan`、`/imu`、`/odom` 是否持续更新且时间戳有效，以及控制器和局部 TF。
+
+物理条件满足后，我看定位侧的具体报错。`map missing` 就验证 `/map` 的尺寸和分辨率。`AMCL not initialized` 就看 `/amcl_pose` 有没有发布、协方差是不是有限、x 和 y 方差是不是都小于 `0.5`，再排查初始位姿、激光和相关 TF。`TF missing` 先查链路，`TF stale` 则对照全局 TF 的时间戳和仿真时钟。
+
+这个诊断还列出了各生命周期节点的 `inactive/stale`。例如定位刚就绪时，如果 `controller_server` 尚未激活，`/system/ready` 仍可能为 `false`。
+
+### 核心知识点
+
+监控器依次判断物理、定位、总就绪。物理检查覆盖时钟、传感器、控制器和局部 TF。定位在这些检查结果上增加地图、AMCL 初始化及全局 TF。总就绪再检查生命周期状态和查询新鲜度。`system/readiness` 汇总这三层的原因，排障时要对照当前为假的就绪话题。
+
+### 项目中的应用
+
+`readiness_monitor` 使用 `/amcl_pose` 协方差设置初始化标记，`map_cb()` 检查地图尺寸及分辨率。`tick()` 在累计物理原因后继续增加地图、AMCL 和全局 TF 原因，发布定位就绪后才查询已观测的生命周期状态。[地图与 AMCL 检查](../../src/amr_bringup/scripts/readiness_monitor#L88) · [物理输入检查](../../src/amr_bringup/scripts/readiness_monitor#L134) · [定位与总就绪](../../src/amr_bringup/scripts/readiness_monitor#L150) · [诊断发布](../../src/amr_bringup/scripts/readiness_monitor#L176)
+
+### 常见错误
+
+- 确认 AMCL active 后只检查定位话题，跳过物理就绪。
+- 只确认能查到 TF，忽略其时间戳。
+- 将 `system/readiness` 中的任意 `inactive/stale` 直接归因为定位条件未满足。
+
+[完整原始面试记录](../sessions/2026-12-09.md#q044)

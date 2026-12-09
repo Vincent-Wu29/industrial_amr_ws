@@ -190,3 +190,29 @@ Executor 提供执行线程并选择可运行的回调，Callback Group 约束�
 - 将回调改到不同组之后，忽略原本靠串行访问的共享数据。
 
 [完整原始面试记录](../sessions/2026-12-08.md#q034)
+
+## Q045 默认互斥回调组与工作线程调度
+
+假设 `MissionNode` 改用有两个工作线程的 `MultiThreadedExecutor`，任务定时器和 `/mission/get_transport` 服务都沿用节点的默认回调组。定时器回调还在运行时，查询服务的回调能在另一个线程立即执行吗？请说明原因。
+
+### 面试参考回答
+
+查询回调要等。节点默认的 Callback Group 是 `MutuallyExclusive`，同一个组在任意时刻最多运行一个回调。即使第二个工作线程空闲，只要定时器还占用这个组，它就不能开始执行查询。定时器结束后，查询可以由执行器分配给任一可用线程。
+
+如果希望允许同时执行，可以把定时器和服务放进两个独立的互斥组。在两个回调都就绪而且有可用线程时，它们可以并行。此时查询会读 `MissionCore` 的状态，定时器可能同时修改同一份状态，需要为这些访问设计一致的同步方式。
+
+### 核心知识点
+
+Callback Group 定义回调的并发约束，Executor 负责调度线程。`MutuallyExclusive` 组限制组内回调的执行重叠区间，先后执行的回调可以落到不同工作线程。不同组可以分别由工作线程执行。判断并发时分别核对执行器类型、所属组、回调就绪和工作线程可用性。[ROS 2 Jazzy 回调组指南](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/How-To-Guides/Using-callback-groups.rst)
+
+### 项目中的应用
+
+现有代码通过 `rclcpp::spin()` 在单线程执行器上运行。查询服务读取 `core_->find()`，周期定时器更新任务核心，两处创建时都使用默认组。题设只假设把执行器替换成多线程版本。[查询回调](../../src/amr_mission/src/mission_node.cpp#L163) · [任务定时器](../../src/amr_mission/src/mission_node.cpp#L243) · [运行入口](../../src/amr_mission/src/mission_node.cpp#L662)
+
+### 常见错误
+
+- 把互斥组理解为线程绑定。
+- 把不同组允许并行理解为每次必然同时执行。
+- 允许并行后沿用依赖串行访问的共享状态。
+
+[完整原始面试记录](../sessions/2026-12-09.md#q045)

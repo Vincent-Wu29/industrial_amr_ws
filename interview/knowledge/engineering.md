@@ -109,3 +109,29 @@ RViz 显示 LaserScan 时要把数据转换到 Fixed Frame。排障先比较切�
 - 跳过门控状态，直接把零速归因给 Nav2 或差速控制器。
 
 [完整原始面试记录](../sessions/2026-12-07.md#q030)
+
+## Q043 任务准入的集成验证
+
+在 AMR 仿真中，你要验证 `/mission/execute_transport` 在第一单仍占用执行槽时会拒绝第二单。你会如何设计这次集成测试，并用哪些观察结果判定通过？
+
+### 面试参考回答
+
+我会先等仿真就绪，再发一条合法的 A01 到 B01 运输任务，确认 Action 接受、`/mission/state` 的任务 ID 已经是第一单。然后按状态触发测试，比如去取货导航、等待装货、等待卸货时分别发一条探测任务。每次用新的 `task_id` 和合法站点。在等待装货或卸货的窗口，可以暂缓确认服务调用，留出测试时间。
+
+通过时，第二单的 goal 响应应为拒绝，`events.jsonl` 中该 `task_id` 应出现 `admission_rejected` 且 `error_code=104`（`BUSY`）。我会同时看 `/mission/state` 和第一单的 Action 结果，确认活动任务没有被替换，第一单完成正常装卸后仍能成功结束。最后在机器人恢复到可接单状态后，再发一条合法的新任务，确认执行槽释放后能正常接单。
+
+### 核心知识点
+
+先控制请求本身合法，再用任务状态触发测试，最后组合接口响应、业务原因与原任务后续结果来判断。这个项目的准入先查会话历史和站点合法性，再查执行槽。拒绝的 goal 没有执行结果，拒绝原因可从 `/mission/events` 或 `events.jsonl` 按探测任务 ID 核对。在线订阅 `/mission/events` 时需在发送探测请求前订阅。
+
+### 项目中的应用
+
+`MissionCore::admit()` 在 `active()` 为真时返回 `Busy`。`MissionNode` 将拒绝原因写入准入事件，随后返回 Action goal 拒绝。`core_tests.cpp` 的 T06 已覆盖第二个新 ID 得到 `Busy` 的核心逻辑。本题给出按业务阶段设计集成测试的方法，未运行仿真。[准入顺序](../../src/amr_mission/src/mission_core.cpp#L76) · [拒绝响应](../../src/amr_mission/src/mission_node.cpp#L215) · [拒绝事件与错误码](../../src/amr_mission/src/mission_node.cpp#L411) · [错误码表](../../docs/interfaces.md#L26) · [T06 核心测试](../../src/amr_mission/test/core_tests.cpp#L33)
+
+### 常见错误
+
+- 用相同任务 ID 重发，进入任务去重分支。
+- 用固定休眠猜测任务阶段，或把任意拒绝视为 `BUSY`。
+- 只断言第二单被拒，遗漏第一单是否继续完成。
+
+[完整原始面试记录](../sessions/2026-12-09.md#q043)
