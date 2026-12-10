@@ -67,3 +67,5 @@ Q001–Q048 以日期归档的实际原文为唯一来源。下表链接内包�
 | [Q046](../../../interview/sessions/2026-12-10.md#q046) | 2026-12-10 | 0/10（v1） | [DDS 域和 ROS 2 CLI daemon](../../wiki/ros2/dds-discovery.md) |
 | [Q047](../../../interview/sessions/2026-12-10.md#q047) | 2026-12-10 | 10/10（v1） | [unique_ptr 的拷贝、移动与对象寿命](../../wiki/cpp/unique-ptr-ownership.md) |
 | [Q048](../../../interview/sessions/2026-12-10.md#q048) | 2026-12-10 | 9.5/10（v1） | [TCP 字节流与 JSON 分帧](../../wiki/linux_network/tcp-framing.md) |
+| [Q049](2026-12-10.md#q049) | 2026-12-10 | 7/10（v2） | [个人联调案例与验证证据](../../wiki/engineering/case-evidence.md) |
+| [Q050](2026-12-10.md#q050) | 2026-12-10 | 6/10（v2） | [取消受理、Nav2 晚响应与 STOPPING 终态](../../wiki/project/cancel-cleanup.md) |
