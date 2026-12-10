@@ -216,3 +216,29 @@ Callback Group 定义回调的并发约束，Executor 负责调度线程。`Mutu
 - 允许并行后沿用依赖串行访问的共享状态。
 
 [完整原始面试记录](../sessions/2026-12-09.md#q045)
+
+## Q046 同机终端的 DDS 发现与 ROS 2 CLI daemon 排障
+
+在同一台 Ubuntu 主机上，终端 A 启动了 AMR 仿真，执行 `ros2 topic list` 能看到 `/mission/state`。终端 B 已加载同一个工作空间，执行相同命令却看不到这个话题。你会怎样排查两个终端之间的 ROS 2 节点发现问题？
+
+### 面试参考回答
+
+我先查仿真进程启动时实际使用的 `ROS_DOMAIN_ID`，再和终端 B 对比。域 ID 不同，即使在同一台主机也无法互相发现。这个项目的批量仿真可能给子进程单独设置域 ID，所以我会看启动参数或本次产物中的 `ros_domain_id`。接着对齐项目使用的 `RMW_IMPLEMENTATION`，通常是 `rmw_cyclonedds_cpp`。
+
+我会在 B 上执行 `ros2 topic list --no-daemon --spin-time 2`。这会用 B 的当前环境直接发现话题，并留两秒给发现过程。如果直接能看到，普通查询仍看不到，就优先检查对应域的 daemon 是否继承了旧环境，再用对齐后的环境重启 daemon 复查。如果两边直接查询的结果仍有差异，就继续查 `ROS_AUTOMATIC_DISCOVERY_RANGE` 等发现配置。
+
+### 核心知识点
+
+DDS 域提供逻辑隔离，发现前应核对仿真进程的运行环境。RMW 对齐可减少排查变量。ROS 2 CLI daemon 缓存 ROS 图信息，并保留进程启动时的配置。普通查询与绕过 daemon 的对照有助于定位故障。Jazzy 的 `--spin-time` 可为直接查询留出发现时间。[DDS 域说明](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/Concepts/Intermediate/About-Domain-ID.rst) · [RMW 与 daemon 指南](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/How-To-Guides/Working-with-multiple-RMW-implementations.rst) · [Jazzy 发现设置](https://raw.githubusercontent.com/ros2/ros2_documentation/jazzy/source/Tutorials/Advanced/Improved-Dynamic-Discovery.rst) · [CLI 参数源码](https://github.com/ros2/ros2cli/blob/jazzy/ros2cli/ros2cli/node/direct.py#L88)
+
+### 项目中的应用
+
+项目 README 建议新终端显式设置 Cyclone DDS。`scenario_runner` 为仿真子进程设置域 ID，并把实际域写入产物元数据。源码及官方 CLI 参数已核对，本轮未执行 ROS 2 仿真。[新终端配置](../../README.md#L48) · [域 ID 注入](../../src/amr_bringup/scripts/scenario_runner#L618) · [域 ID 元数据](../../src/amr_bringup/scripts/scenario_runner#L144)
+
+### 常见错误
+
+- 只对比是否加载工作空间，漏查运行进程的域 ID。
+- 修改当前终端的环境后，认为已有 daemon 自动跟着切换。
+- 发现列表看不到话题时，跳过域和图发现，直接调整订阅 QoS。
+
+[完整原始面试记录](../sessions/2026-12-10.md#q046)
