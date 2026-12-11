@@ -25,6 +25,8 @@ ros2 topic echo /mission/events
 
 `nav_response()` 处理对应导航代次，`tick()` 的 Stopping 分支判终态。可按任务 ID 查询 STOPPING，在事件记录里对照 `nav_cancel_requested`、`nav_cancel_response` 与 `nav_result`。既有 ROS 集成测试覆盖晚接受与取消未确认。 [晚响应](../../../src/amr_mission/src/mission_core.cpp#L159) · [清理终态](../../../src/amr_mission/src/mission_core.cpp#L401) · [取消回执事件](../../../src/amr_mission/src/mission_node.cpp#L442) · [最终结果事件](../../../src/amr_mission/src/mission_node.cpp#L547) · [迟到目标测试](../../../src/amr_mission/test/test_ros_integration.py#L150)
 
+排查超时时，按 `run_id`、`task_id` 和导航代次对齐取消回执、导航结果与 `terminal` 事件，并用 `/odom` 的接收时间和消息时间戳核对 `stopped` 观测。400 和 401 均设置 `fault_latched_`。终态释放活动任务槽后，`hold()` 仍阻止新的合法任务准入，拒绝原因可在 `admission_rejected` 中核对。 [故障锁与 HOLD](../../../src/amr_mission/src/mission_core.cpp#L24) · [准入条件](../../../src/amr_mission/src/mission_core.cpp#L93) · [准入事件](../../../src/amr_mission/src/mission_node.cpp#L222) · [停车观测](../../../src/amr_mission/src/mission_node.cpp#L310)
+
 ## 常见问题与误区
 
 把取消受理、下游取消响应或任意 goal 响应直接当成清理完成。
@@ -37,10 +39,11 @@ ros2 topic echo /mission/events
 
 - 原始问答见 [Q018](../../../interview/sessions/2026-12-03.md#q018) · [Q019](../../../interview/sessions/2026-12-03.md#q019) · [Q038](../../../interview/sessions/2026-12-08.md#q038) · [Q050](../../raw/interviews/2026-12-10.md#q050)。Q050 已能区分取消受理与最终结果，当前查询状态、错误码和锁故障待复测。
 - 2026-12-10 再核对 Mission 源码和已有夹具，本次面试无运行证据。
+- [Q053](../../raw/interviews/2026-12-11.md#q053) 已口述答出查询、错误码和准入结果。4ef45ef 源码复核了停车证据、终态与故障锁，个人日志取证和实践仍待验证。
 - 项目事实：已核对相应源码或项目记录，代码基线 a53ab25。
 - 通用原理与工具依据：[ROS 2 Action 设计](https://design.ros2.org/articles/actions.html)。
 - 学习者的当前证据见 [掌握记录](../../learning/mastery.md)。
 
 ## 最后更新时间
 
-2026-12-10
+2026-12-11

@@ -1,27 +1,29 @@
 # 面试会话状态
 
-- 最近完成 [Q050](../raw/interviews/2026-12-10.md#q050)，v2 评分 6/10。当前待答 Q051。
-- 选题目的为项目核心，继续考察启动链路及 [Q044](../../interview/sessions/2026-12-09.md#q044) 遗留的物理就绪缺口，并要求从运行时证据区分物理失败与总就绪失败。
-- 配比窗口从 Q049 统计。项目核心 1、历史薄弱 1、岗位新增 0、到期复习 0。待答题在完成后才计数。
+- 最近完成 [Q055](../raw/interviews/2026-12-11.md#q055)，v2 评分 7.5/10。当前待答 Q056。
+- 选题类别为到期复习。复测已逾期的 [Q021](../../interview/sessions/2026-12-04.md#q021)，聚焦新会话的查询边界、载货核对和重新准入。Q056 完成后只计入到期复习。
+- 配比窗口从 Q049 统计。项目核心 3、历史薄弱 3、岗位新增 0、到期复习 1。待答题在完成后才计数。
 - [第 50 题阶段评估](stage_assessments.md#第五阶段-q041q050) 已完成。下次评估在 Q060 完成后。
 
-## Q051
+## Q056
 
-- 领域为项目技术深挖（启动与定位就绪），难度为进阶。
-- 主考 [AMCL 生命周期与三层就绪](../wiki/navigation/readiness.md)。
-- 项目依据为 [物理条件](../../src/amr_bringup/scripts/readiness_monitor#L134)、[定位与总就绪](../../src/amr_bringup/scripts/readiness_monitor#L150) 和 [分阶段启动条件](../../src/amr_bringup/scripts/lifecycle_coordinator#L117)。
+- 领域为项目技术深挖（Mission 单独重启与核对准入），难度为进阶。
+- 主考 [Mission 单独重启与核对准入](../wiki/project/restart-reconciliation.md)，关联 [会话内任务去重与快照查询](../wiki/project/session-dedup.md)。
+- 项目依据为 [默认参数与新会话](../../src/amr_mission/src/mission_node.cpp#L101)、[空闲状态发布](../../src/amr_mission/src/mission_node.cpp#L574)、[人工载货核对接口](../../src/amr_mission/src/mission_node.cpp#L199)、[核对条件](../../src/amr_mission/src/mission_core.cpp#L301) 和 [会话历史边界](../../docs/architecture.md#L35)。
 
-固定地图模式下，`/amcl` 已经是 `active`。你先读到 `/system/physical_ready`、`/system/localization_ready` 和 `/system/ready` 都是 `false`。修复一处问题后，前两个变成了 `true`，但 `/system/ready` 仍为 `false`。请结合当前项目说明，两次观测分别应该优先查哪一层，你会用哪些运行时证据定位问题并确认就绪恢复？
+在一次隔离调试中，你只重启了 `mission_manager`，Gazebo 世界和 Nav2 进程都保留。调度端还没收到上一单 A 的终态。重启后 `/system/ready` 已经是 `true`，但通过 `/mission/get_transport` 查旧 `task_id` 得到 `found=false`。调度端准备原样重发 A。
+
+你会怎样解释 `found=false`，这次重发会得到什么结果？结合项目说明你会核对哪些现场与会话证据，以及满足什么条件后才会恢复发单。
 
 ### 预定评分（v2）
 
 | 维度 | 分值 | 本题依据 |
 |---|---:|---|
-| 技术正确性 | 4 | 第一段从时钟、输入新鲜度、底盘控制器、局部 TF 等物理条件排查，第二段检查项目所需生命周期节点的 ACTIVE 状态和查询新鲜度 |
-| 原理理解 | 2 | 解释三层就绪条件逐级累积，说明 AMCL active 对物理、定位与系统总就绪各自能说明的范围 |
-| 回答完整性 | 1 | 覆盖两次观测的排查顺序、证据和恢复判据 |
-| 项目或工程应用 | 2 | 引用项目诊断项、状态查询或日志，给出可执行检查与清晰的通过信号 |
-| 表达清晰度 | 1 | 按两次观测顺序说明判断和观测项 |
+| 技术正确性 | 4 | 新 run 无旧历史、默认货物 UNKNOWN 和 HOLD、合法重发被 NOT_READY 拒绝，人工核对要满足清理、停车、门控、就绪及载货条件 |
+| 原理理解 | 2 | 区分上游旧任务终态、新会话的查询范围和物理/业务准入，说明旧 Nav2 目标或装卸状态需独立确认 |
+| 回答完整性 | 1 | 覆盖旧任务查询、重发结果与恢复准入条件 |
+| 项目或工程应用 | 2 | 运用旧 run 日志、新 run 状态、导航/停车/门控证据及 `/mission/reconcile_load` 当前 run 和说明取证，核对 EMPTY 后再恢复正常发单 |
+| 表达清晰度 | 1 | 按重启后的发现、拒绝和恢复检查解释 |
 
 ## 岗位增量候选
 

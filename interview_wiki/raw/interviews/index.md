@@ -69,3 +69,8 @@ Q001–Q048 以日期归档的实际原文为唯一来源。下表链接内包�
 | [Q048](../../../interview/sessions/2026-12-10.md#q048) | 2026-12-10 | 9.5/10（v1） | [TCP 字节流与 JSON 分帧](../../wiki/linux_network/tcp-framing.md) |
 | [Q049](2026-12-10.md#q049) | 2026-12-10 | 7/10（v2） | [个人联调案例与验证证据](../../wiki/engineering/case-evidence.md) |
 | [Q050](2026-12-10.md#q050) | 2026-12-10 | 6/10（v2） | [取消受理、Nav2 晚响应与 STOPPING 终态](../../wiki/project/cancel-cleanup.md) |
+| [Q051](2026-12-11.md#q051) | 2026-12-11 | 7.5/10（v2） | [AMCL 生命周期与三层就绪](../../wiki/navigation/readiness.md) |
+| [Q052](2026-12-11.md#q052) | 2026-12-11 | 6/10（v2） | [DDS 域和 ROS 2 CLI daemon](../../wiki/ros2/dds-discovery.md) |
+| [Q053](2026-12-11.md#q053) | 2026-12-11 | 8/10（v2） | [取消受理、Nav2 晚响应与 STOPPING 终态](../../wiki/project/cancel-cleanup.md) |
+| [Q054](2026-12-11.md#q054) | 2026-12-11 | 8.5/10（v2） | [Executor 与 Callback Group](../../wiki/ros2/executor-callback-groups.md) |
+| [Q055](2026-12-11.md#q055) | 2026-12-11 | 7.5/10（v2） | [业务准入与单执行槽](../../wiki/project/admission-slot.md) |
