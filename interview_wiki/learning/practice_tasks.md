@@ -38,6 +38,25 @@
 - 验收：每条时间线有可重复的命令和证据，能证明 CANCELED 前的停车与下游终态，能解释 FAILED 对应原因及是否锁定故障。
 - 验收追问：若 Nav2 明确拒绝晚 goal，哪些条件仍要满足才可以完成清理？
 
+### P03 首次实践
+
+2026-12-11 安排，预计 20 分钟，状态为待开始。先做「收到取消回执后，导航终态超时」这一条路径，补 [Q050](../raw/interviews/2026-12-10.md#q050) 和 [Q053](../raw/interviews/2026-12-11.md#q053) 的取证缺口。沿用 [ROS 集成测试](../../src/amr_mission/test/test_ros_integration.py#L170) 的假 Nav2，在已构建项目的 Ubuntu 24.04 / ROS 2 Jazzy 环境运行。夹具使用独立 DDS 域和临时产物目录。
+
+```bash
+cd ~/industrial_amr_ws
+source /opt/ros/jazzy/setup.bash
+source install/setup.bash
+export RMW_IMPLEMENTATION=rmw_cyclonedds_cpp
+run_dir="$(mktemp -d)"
+pytest -q -p no:cacheprovider --basetemp "$run_dir/pytest" \
+  src/amr_mission/test/test_ros_integration.py::test_cancel_rejected_without_terminal_fails_hold
+find "$run_dir/pytest" -type f -name events.jsonl
+```
+
+1. 用同一个 `run_id`、`task_id=TASK-1` 和 `nav_sequence`，按 `event_seq` 找到 `STOPPING`、`nav_cancel_response` 和 `terminal`。确认同代的 `nav_result` 到 `terminal` 仍未出现，记录最终的 `FAILED/400`。
+2. 在同一 `run_id` 下找到 `SECOND` 的 `admission_rejected`，记录错误码 `200` 和 `detail`。对照[清理超时](../../src/amr_mission/src/mission_core.cpp#L401)和[准入检查](../../src/amr_mission/src/mission_core.cpp#L93)，解释活动任务结束后 `HOLD` 为何仍会拦截新任务。
+3. 确认测试通过，保留自己的运行日期、源码版本、测试命令与输出路径。提交一张四行证据表（`STOPPING`、取消回执、旧任务终态、新任务拒绝），每行注明 `event_seq`、任务 ID 和关键值。口述在截止前应如何用 `nav_result` 和停车或门控证据区分 `400` 与 `401`。
+
 ## P04 JSONL 排障工具（30 分钟，P1）
 
 - 场景：从包含多任务和坏行的日志中定位目标任务事件。
